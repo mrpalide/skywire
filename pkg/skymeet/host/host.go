@@ -20,6 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skymeet"
 	"github.com/skycoin/skywire/pkg/skymeet/control"
 	"github.com/skycoin/skywire/pkg/skymeet/room"
+	"github.com/skycoin/skywire/pkg/skymeet/seal"
+	"github.com/skycoin/skywire/pkg/skymeet/sfu"
 )
 
 // Reasons the host gives that people read.
@@ -84,6 +86,11 @@ type hosted struct {
 	away       map[skymeet.ParticipantID]*time.Timer
 	emptyTimer *time.Timer
 	ended      bool
+
+	epoch uint8
+	key   seal.EpochKey
+	fwd   *sfu.Forwarder
+	media map[skymeet.ParticipantID]*mediaConn
 }
 
 // RoomsNew returns a host with no rooms.
@@ -126,10 +133,17 @@ func (h *Rooms) RoomOpen(o RoomOptions) (skymeet.Invite, error) {
 	if h.closed {
 		return skymeet.Invite{}, errors.New("the meeting host is stopping")
 	}
+	key, err := seal.EpochKeyNew()
+	if err != nil {
+		return skymeet.Invite{}, err
+	}
 	h.rooms[id] = &hosted{
 		room:  room.New(settings, secret, o.Invited),
 		peers: map[skymeet.ParticipantID]*peer{},
 		away:  map[skymeet.ParticipantID]*time.Timer{},
+		key:   key,
+		fwd:   sfu.ForwarderNew(),
+		media: map[skymeet.ParticipantID]*mediaConn{},
 	}
 	h.cfg.Log.WithField("room", id).Info("SkyMeet room opened")
 	return skymeet.Invite{Host: h.cfg.Self, Room: id, Secret: secret}, nil
@@ -263,7 +277,8 @@ func (h *Rooms) Serve(ctx context.Context, conn net.Conn, pk cipher.PubKey) {
 		v, reason := hr.room.Decide(pk, trusted)
 		switch v {
 		case room.VerdictEnter:
-			part := hr.room.Enter(pk, hello.Name, hello.Companion)
+			part, former := hr.room.Enter(pk, hello.Name, hello.Companion)
+			h.formerDropLocked(hr, former)
 			h.attachLocked(hr, part, p)
 			h.welcomeLocked(hr, part, p)
 			h.broadcastLocked(hr, control.Roster{Joined: []skymeet.Member{part.Member()}}, part.ID)
@@ -314,12 +329,17 @@ func (h *Rooms) welcomeLocked(hr *hosted, part *room.Participant, p *peer) {
 		Room:        hr.room.Settings,
 		Roster:      hr.room.Members(),
 		Resume:      part.Resume,
+		Epoch:       hr.epoch,
+		Key:         append([]byte(nil), hr.key[:]...),
 	}
 	if part.Role.Moderator() {
 		w.Lobby = hr.room.Lobby()
 	}
 	p.send(w)
 }
+
+// noOne skips nobody in broadcastLocked: participant IDs start at 1.
+const noOne skymeet.ParticipantID = 0
 
 // broadcastLocked sends m to every admitted participant but skip.
 func (h *Rooms) broadcastLocked(hr *hosted, m control.Message, skip skymeet.ParticipantID) {
@@ -376,6 +396,7 @@ func (h *Rooms) handle(id skymeet.RoomID, p *peer, r control.Received) bool {
 		delete(hr.peers, p.id)
 		if p.member {
 			hr.room.Leave(p.id)
+			h.mediaDropLocked(hr, p.id)
 			h.broadcastLocked(hr, control.Roster{Left: []skymeet.ParticipantID{p.id}}, p.id)
 			h.emptyCheckLocked(id, hr)
 		} else {
@@ -390,10 +411,11 @@ func (h *Rooms) handle(id skymeet.RoomID, p *peer, r control.Received) bool {
 			log.Info("SkyMeet: ignored an admit from someone who may not")
 			break
 		}
-		part, err := hr.room.Admit(m.Participant)
+		part, former, err := hr.room.Admit(m.Participant)
 		if err != nil {
 			break
 		}
+		h.formerDropLocked(hr, former)
 		target := hr.peers[part.ID]
 		if target == nil {
 			// Their conn closed while waiting. They ask again when they come back.
@@ -439,12 +461,20 @@ func (h *Rooms) handle(id skymeet.RoomID, p *peer, r control.Received) bool {
 			go target.sendFinal(final)
 		}
 		if wasMember {
+			h.mediaDropLocked(hr, part.ID)
 			h.broadcastLocked(hr, control.Roster{Left: []skymeet.ParticipantID{part.ID}}, part.ID)
 			h.emptyCheckLocked(id, hr)
 		} else {
 			h.toModeratorsLocked(hr, control.Lobby{Waiting: hr.room.Lobby()})
 		}
 		log.WithField("removed", part.ID).WithField("ban", m.Ban).Info("SkyMeet: participant removed")
+	case control.KindStateSet:
+		var m control.StateSet
+		if !p.member || self == nil || r.Decode(&m) != nil || m.Muted == nil || self.Muted == *m.Muted {
+			break
+		}
+		self.Muted = *m.Muted
+		h.broadcastLocked(hr, control.Roster{Changed: []skymeet.Member{self.Member()}}, noOne)
 	case control.KindRoomEnd:
 		if p.member && self != nil && self.Role == skymeet.RoleHost {
 			h.endLocked(id, hr, ReasonEnded)
@@ -454,6 +484,24 @@ func (h *Rooms) handle(id skymeet.RoomID, p *peer, r control.Received) bool {
 		log.WithField("kind", r.Kind).Debug("SkyMeet: ignored a control message")
 	}
 	return true
+}
+
+// formerDropLocked ends a place that Enter or Admit gave up for a fresh one:
+// its conns, its media, its away timer, and everyone's roster entry.
+func (h *Rooms) formerDropLocked(hr *hosted, old *room.Participant) {
+	if old == nil {
+		return
+	}
+	if t := hr.away[old.ID]; t != nil {
+		t.Stop()
+		delete(hr.away, old.ID)
+	}
+	if p := hr.peers[old.ID]; p != nil {
+		delete(hr.peers, old.ID)
+		p.close()
+	}
+	h.mediaDropLocked(hr, old.ID)
+	h.broadcastLocked(hr, control.Roster{Left: []skymeet.ParticipantID{old.ID}}, old.ID)
 }
 
 // connGone handles a conn that closed or went quiet without a leave.
@@ -475,6 +523,8 @@ func (h *Rooms) connGone(id skymeet.RoomID, p *peer) {
 	if part == nil {
 		return
 	}
+	// Away hears nothing: media resumes with the control conn, under a fresh token.
+	h.mediaDropLocked(hr, p.id)
 	h.broadcastLocked(hr, control.Roster{Changed: []skymeet.Member{part.Member()}}, p.id)
 	pid := p.id
 	hr.away[pid] = time.AfterFunc(h.cfg.ResumeWindow, func() {
@@ -486,6 +536,7 @@ func (h *Rooms) connGone(id skymeet.RoomID, p *peer) {
 		delete(hr.away, pid)
 		if q := hr.room.Member(pid); q != nil && q.Away {
 			hr.room.Leave(pid)
+			h.mediaDropLocked(hr, pid)
 			h.broadcastLocked(hr, control.Roster{Left: []skymeet.ParticipantID{pid}}, pid)
 			h.emptyCheckLocked(id, hr)
 		}
@@ -521,6 +572,10 @@ func (h *Rooms) endLocked(id skymeet.RoomID, hr *hosted, reason string) {
 		go p.sendFinal(control.Ended{Reason: reason})
 	}
 	hr.peers = map[skymeet.ParticipantID]*peer{}
+	for pid := range hr.media {
+		h.mediaDropLocked(hr, pid)
+	}
+	hr.fwd.Close()
 	delete(h.rooms, id)
 	h.cfg.Log.WithField("room", id).WithField("reason", reason).Info("SkyMeet room ended")
 }

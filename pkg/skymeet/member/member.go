@@ -16,8 +16,12 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymeet"
 	"github.com/skycoin/skywire/pkg/skymeet/control"
+	"github.com/skycoin/skywire/pkg/skymeet/frame"
+	"github.com/skycoin/skywire/pkg/skymeet/seal"
+	"github.com/skycoin/skywire/pkg/skymeet/sfu"
 )
 
 // Reasons a session ends that the participant reads.
@@ -37,8 +41,8 @@ const (
 	StateEnded        State = "ended"
 )
 
-// Dialer opens a control conn to a host.
-type Dialer func(ctx context.Context, host cipher.PubKey) (net.Conn, error)
+// Dialer opens a conn to a host's port: the control port or the media port.
+type Dialer func(ctx context.Context, host cipher.PubKey, port uint16) (net.Conn, error)
 
 // Config sets up a session.
 type Config struct {
@@ -55,6 +59,12 @@ type Config struct {
 	OnChange func(Snapshot)
 	// OnKnock is called when someone asks to join and this participant may answer.
 	OnKnock func(control.Knock)
+	// Media opens a media conn once in the room. OnFrame then gets every frame
+	// that opens, from its own goroutine: it must not block.
+	Media   bool
+	OnFrame func(h frame.Header, payload []byte)
+	// Muted starts with the microphone off.
+	Muted bool
 }
 
 // Snapshot is the session as the local API shows it.
@@ -67,6 +77,9 @@ type Snapshot struct {
 	Position int                   `json:"position,omitempty"`
 	Roster   []skymeet.Member      `json:"roster"`
 	Lobby    []skymeet.Member      `json:"lobby,omitempty"`
+	Muted    bool                  `json:"muted,omitempty"`
+	// Media says whether this participant's media conn is up.
+	Media bool `json:"media"`
 }
 
 // DeniedError is returned when the host refuses to let the participant in.
@@ -97,6 +110,19 @@ type Session struct {
 	resume   string
 	conn     net.Conn
 	leaving  bool
+	muted    bool
+
+	// Media state, under mu as well.
+	epoch    uint8
+	keys     map[uint8]seal.EpochKey
+	boxes    map[boxID]*seal.Box
+	counters map[counterID]uint32
+	media    net.Conn
+	sendQ    *sfu.SendQueue
+	dropped  uint64
+	wake     chan struct{}
+
+	sentTimes, heardTimes frameTimes
 
 	wmu    sync.Mutex
 	ctx    context.Context
@@ -117,7 +143,8 @@ func SessionJoin(ctx context.Context, cfg Config, inv skymeet.Invite) (*Session,
 		cfg.Log = logging.MustGetLogger("skymeet_member")
 	}
 	sctx, cancel := context.WithCancel(context.Background())
-	s := &Session{cfg: cfg, inv: inv, roster: map[skymeet.ParticipantID]skymeet.Member{}, ctx: sctx, cancel: cancel, done: make(chan struct{})}
+	s := &Session{cfg: cfg, inv: inv, roster: map[skymeet.ParticipantID]skymeet.Member{}, ctx: sctx, cancel: cancel, done: make(chan struct{}),
+		keys: map[uint8]seal.EpochKey{}, boxes: map[boxID]*seal.Box{}, counters: map[counterID]uint32{}, wake: make(chan struct{}, 1), muted: cfg.Muted}
 	// The host tells the rest of the room's settings on welcome. Until then,
 	// the invite already says which room and whose.
 	s.room = skymeet.RoomSettings{ID: inv.Room, Host: inv.Host}
@@ -132,13 +159,16 @@ func SessionJoin(ctx context.Context, cfg Config, inv skymeet.Invite) (*Session,
 	s.mu.Unlock()
 	go s.run()
 	go s.pingLoop()
+	if cfg.Media {
+		go s.mediaLoop()
+	}
 	s.changed()
 	return s, nil
 }
 
 // handshake dials, answers the challenge and returns the host's reply.
 func (s *Session) handshake(ctx context.Context, resume string) (net.Conn, control.Received, error) {
-	conn, err := s.cfg.Dial(ctx, s.inv.Host)
+	conn, err := s.cfg.Dial(ctx, s.inv.Host, skyenv.SkymeetControlPort)
 	if err != nil {
 		return nil, control.Received{}, err
 	}
@@ -207,6 +237,17 @@ func (s *Session) apply(r control.Received) {
 			s.roster[m.Participant] = m
 		}
 		s.lobby = w.Lobby
+		s.keyAddLocked(w.Epoch, w.Key)
+		s.wakeMedia()
+		if s.muted {
+			muted := true
+			go s.send(control.StateSet{Muted: &muted}) //nolint:errcheck // each welcome tells the room again
+		}
+	case control.KindKey:
+		var k control.Key
+		if r.Decode(&k) == nil {
+			s.keyAddLocked(k.Epoch, k.Key)
+		}
 	case control.KindWaiting:
 		var w control.Waiting
 		if r.Decode(&w) == nil {
@@ -415,7 +456,7 @@ func (s *Session) changed() {
 func (s *Session) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap := Snapshot{State: s.state, Reason: s.reason, Room: s.room, Me: s.me, Role: s.role, Position: s.position}
+	snap := Snapshot{State: s.state, Reason: s.reason, Room: s.room, Me: s.me, Role: s.role, Position: s.position, Muted: s.muted, Media: s.media != nil}
 	snap.Roster = make([]skymeet.Member, 0, len(s.roster))
 	for _, m := range s.roster {
 		snap.Roster = append(snap.Roster, m)

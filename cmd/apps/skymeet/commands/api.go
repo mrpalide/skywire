@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +39,7 @@ type service struct {
 	mu      sync.Mutex
 	session *member.Session
 	joining bool
+	bridge  *mediaBridge
 }
 
 func serviceNew(ctx context.Context, self cipher.PubKey, rooms *host.Rooms, dial member.Dialer, log logging.FieldLogger) *service {
@@ -90,7 +93,110 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /meet/leave", s.leave)
 	mux.HandleFunc("GET /meet/roster", s.roster)
 	mux.HandleFunc("POST /meet/participants/{participant}/{action}", s.moderate)
-	return mux
+	mux.HandleFunc("POST /meet/self", s.selfSet)
+	mux.HandleFunc("GET /meet/media", s.media)
+	mux.HandleFunc("GET /meet/stats", s.stats)
+	mux.Handle("GET /", staticHandler())
+	return jsonPostsOnly(mux)
+}
+
+// jsonPostsOnly refuses a POST that is not JSON. Another site can send JSON only
+// after a preflight this API never answers, so it cannot drive a meeting.
+// localHostsOnly refuses a request named for another host, so a site whose
+// name a DNS rebinding points at 127.0.0.1 is not same origin with the page.
+func localHostsOnly(next http.Handler, addr string) http.Handler {
+	own, _, _ := net.SplitHostPort(addr) //nolint:errcheck // a bad addr fails at Listen
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			name = h
+		}
+		name = strings.ToLower(strings.Trim(name, "[]"))
+		ip := net.ParseIP(name)
+		port, onVnet := strings.CutSuffix(name, ".vnet") // the desk's <port>.vnet
+		_, numErr := strconv.ParseUint(port, 10, 16)
+		local := name == "localhost" || name == "vnet" || (onVnet && numErr == nil) ||
+			(ip != nil && ip.IsLoopback()) || (own != "" && name == strings.Trim(own, "[]"))
+		if !local {
+			replyError(w, http.StatusMisdirectedRequest, errors.New("open SkyMeet at 127.0.0.1 or localhost"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func jsonPostsOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			replyError(w, http.StatusUnsupportedMediaType, errors.New("POST needs Content-Type: application/json"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// statsReply is GET /meet/stats: what this visor's forwarders and session did.
+type statsReply struct {
+	Hosted  []hostedStats `json:"hosted"`
+	Session *sessionStats `json:"session,omitempty"`
+}
+
+type hostedStats struct {
+	Room        skymeet.RoomID `json:"room"`
+	Forwarded   uint64         `json:"forwarded"`
+	NotSpeaking uint64         `json:"not_speaking"`
+	WrongSender uint64         `json:"wrong_sender"`
+}
+
+type sessionStats struct {
+	Media         bool   `json:"media"`
+	FramesDropped uint64 `json:"frames_dropped"`
+	// With ?frames=1, the last microphone frames sent and heard, for delay
+	// between two visors whose clocks agree.
+	Sent  []member.FrameTime `json:"sent,omitempty"`
+	Heard []member.FrameTime `json:"heard,omitempty"`
+}
+
+func (s *service) stats(w http.ResponseWriter, r *http.Request) {
+	out := statsReply{Hosted: []hostedStats{}}
+	for _, r := range s.rooms.RoomList() {
+		f, n, ws, ok := s.rooms.ForwardStats(r.Settings.ID)
+		if ok {
+			out.Hosted = append(out.Hosted, hostedStats{Room: r.Settings.ID, Forwarded: f, NotSpeaking: n, WrongSender: ws})
+		}
+	}
+	if sess, err := s.current(); err == nil {
+		out.Session = &sessionStats{Media: sess.Snapshot().Media, FramesDropped: sess.FramesDropped()}
+		if r.URL.Query().Get("frames") == "1" {
+			out.Session.Sent, out.Session.Heard = sess.FrameTimes()
+		}
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// selfRequest is the body of POST /meet/self.
+type selfRequest struct {
+	Muted *bool `json:"muted"`
+}
+
+func (s *service) selfSet(w http.ResponseWriter, r *http.Request) {
+	var req selfRequest
+	if err := decodeBody(r, &req); err != nil {
+		replyError(w, http.StatusBadRequest, err)
+		return
+	}
+	sess, err := s.current()
+	if err != nil {
+		replyError(w, http.StatusConflict, err)
+		return
+	}
+	if req.Muted != nil {
+		if err := sess.SetMuted(*req.Muted); err != nil {
+			replyError(w, http.StatusConflict, err)
+			return
+		}
+	}
+	reply(w, http.StatusOK, s.state())
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -121,6 +227,8 @@ type roomCreateRequest struct {
 	Invited []cipher.PubKey `json:"invited"`
 	// Name is how this visor's person appears in the room.
 	Name string `json:"name"`
+	// Muted joins with the microphone off.
+	Muted bool `json:"muted"`
 }
 
 // joinRequest is the body of POST /meet/join.
@@ -128,6 +236,7 @@ type joinRequest struct {
 	Link      string `json:"link"`
 	Name      string `json:"name"`
 	Companion bool   `json:"companion"`
+	Muted     bool   `json:"muted"`
 }
 
 var errInMeeting = errors.New("this visor is already in a meeting. Leave it first")
@@ -153,7 +262,7 @@ func (s *service) roomCreate(w http.ResponseWriter, r *http.Request) {
 		replyError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.joinWith(w, inv, req.Name, false)
+	s.joinWith(w, inv, req.Name, false, req.Muted)
 }
 
 func (s *service) join(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +280,7 @@ func (s *service) join(w http.ResponseWriter, r *http.Request) {
 		replyError(w, http.StatusConflict, errInMeeting)
 		return
 	}
-	s.joinWith(w, inv, req.Name, req.Companion)
+	s.joinWith(w, inv, req.Name, req.Companion, req.Muted)
 }
 
 // claim reserves the one meeting slot. A meeting that ended frees it.
@@ -197,7 +306,7 @@ func (s *service) release(sess *member.Session) {
 	s.mu.Unlock()
 }
 
-func (s *service) joinWith(w http.ResponseWriter, inv skymeet.Invite, name string, companion bool) {
+func (s *service) joinWith(w http.ResponseWriter, inv skymeet.Invite, name string, companion, muted bool) {
 	if name == "" {
 		name = "Visor " + s.self.Hex()[:8]
 	}
@@ -209,6 +318,9 @@ func (s *service) joinWith(w http.ResponseWriter, inv skymeet.Invite, name strin
 		Log:       s.log,
 		OnChange:  func(member.Snapshot) { s.hub.publish("state", s.state()) },
 		OnKnock:   func(k control.Knock) { s.hub.publish("knock", k) },
+		Media:     true,
+		Muted:     muted,
+		OnFrame:   s.deliverFrame,
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, joinTimeout)
 	defer cancel()

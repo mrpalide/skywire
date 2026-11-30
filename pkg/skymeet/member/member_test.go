@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymeet"
 	"github.com/skycoin/skywire/pkg/skymeet/control"
 	"github.com/skycoin/skywire/pkg/skymeet/host"
@@ -40,7 +41,7 @@ func newRig(t *testing.T, cfg host.Config) *rig {
 }
 
 func (r *rig) dialer(pk cipher.PubKey) member.Dialer {
-	return func(ctx context.Context, h cipher.PubKey) (net.Conn, error) {
+	return func(ctx context.Context, h cipher.PubKey, port uint16) (net.Conn, error) {
 		r.mu.Lock()
 		off := r.offline[pk]
 		r.mu.Unlock()
@@ -48,6 +49,10 @@ func (r *rig) dialer(pk cipher.PubKey) member.Dialer {
 			return nil, errors.New("unreachable")
 		}
 		a, b := net.Pipe()
+		if port == skyenv.SkymeetMediaPort {
+			go r.rooms.MediaServe(r.ctx, b, pk)
+			return a, nil
+		}
 		r.mu.Lock()
 		r.links[pk] = b
 		r.mu.Unlock()
@@ -234,7 +239,7 @@ func TestNonModeratorCannotModerate(t *testing.T) {
 
 	// Past the client, the host refuses too. Eve is invited, so she enters as a
 	// plain participant, and sends the raw message.
-	conn, err := r.dialer(eve)(context.Background(), r.hostPK)
+	conn, err := r.dialer(eve)(context.Background(), r.hostPK, skyenv.SkymeetControlPort)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +450,7 @@ func TestUnknownKindIsIgnored(t *testing.T) {
 	r := newRig(t, host.Config{})
 	inv, _ := r.open(skymeet.AccessOpen)
 	pk := newPK()
-	conn, err := r.dialer(pk)(context.Background(), r.hostPK)
+	conn, err := r.dialer(pk)(context.Background(), r.hostPK, skyenv.SkymeetControlPort)
 	if err != nil {
 		t.Fatal(err)
 	}

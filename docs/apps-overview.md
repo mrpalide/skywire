@@ -21,7 +21,7 @@ another connects to it. They are configured in the visor config under
 | Expose/reach a **specific TCP port** on a remote visor | **[SkyNet](skynet/README.md)** | Peer-to-peer port forwarding (web servers, SSH, databases) |
 | Open a **remote shell / transfer files** on a visor | **[PTY](pty/README.md)** | Key-addressed shell + sftp over the pty subsystem |
 | **Chat** with other visors | **[Skychat](skychat/README.md)** | Direct and group messaging |
-| **Meet** with several people at once | **[SkyMeet](https://github.com/skycoin/skywire/blob/develop/cmd/apps/skymeet/README.md)** | Meetings hosted on your visor, joined by link. Audio and video are in progress |
+| **Meet** with several people at once | **[SkyMeet](https://github.com/skycoin/skywire/blob/develop/cmd/apps/skymeet/README.md)** | Meetings hosted on your visor, joined by link, with end to end encrypted audio. Video is in progress |
 | Reach a visor or deployment service **by public key** from a browser / `curl` over dmsg | **[Resolving proxy](guides/resolving-proxy.md)** | `.dmsg` / `.skynet` SOCKS5 resolver (`skywire cli resolver`); the supported way to view deployment-service data without a clearnet hop |
 
 VPN vs. SOCKS5 is the most common decision: the **VPN** captures everything

@@ -42,7 +42,7 @@ func (v *Visor) MeetControl(req visorapi.MeetRequest) (*visorapi.MeetReply, erro
 	if err != nil {
 		return nil, err
 	}
-	if len(req.Body) > 0 {
+	if req.Method == http.MethodPost {
 		r.Header.Set("Content-Type", "application/json")
 	}
 	if h := launcher.GetHTTPHandler(skyenv.SkymeetName); h != nil {
@@ -60,7 +60,7 @@ func (v *Visor) MeetControl(req visorapi.MeetRequest) (*visorapi.MeetReply, erro
 	if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr
 	}
-	r.URL.Host = addr
+	r.URL.Host, r.Host = addr, addr
 	res, err := http.DefaultClient.Do(r) //nolint:gosec // the visor's own configured address
 	if err != nil {
 		return nil, fmt.Errorf("SkyMeet at %s: %w", addr, err)

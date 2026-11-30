@@ -37,17 +37,21 @@ const (
 	KindParticipantRemove Kind = "participant_remove"
 	KindRoomEnd           Kind = "room_end"
 	KindPing              Kind = "ping"
+	KindStateSet          Kind = "state_set"
+	KindMediaHello        Kind = "media_hello"
 
-	KindChallenge Kind = "challenge"
-	KindWelcome   Kind = "welcome"
-	KindWaiting   Kind = "waiting"
-	KindDenied    Kind = "denied"
-	KindRoster    Kind = "roster"
-	KindLobby     Kind = "lobby"
-	KindKnock     Kind = "knock"
-	KindRemoved   Kind = "removed"
-	KindEnded     Kind = "ended"
-	KindPong      Kind = "pong"
+	KindChallenge  Kind = "challenge"
+	KindWelcome    Kind = "welcome"
+	KindWaiting    Kind = "waiting"
+	KindDenied     Kind = "denied"
+	KindRoster     Kind = "roster"
+	KindLobby      Kind = "lobby"
+	KindKnock      Kind = "knock"
+	KindRemoved    Kind = "removed"
+	KindEnded      Kind = "ended"
+	KindPong       Kind = "pong"
+	KindKey        Kind = "key"
+	KindMediaReady Kind = "media_ready"
 )
 
 // Message is any control message.
@@ -107,6 +111,32 @@ type Welcome struct {
 	// Lobby is filled for moderators only.
 	Lobby  []skymeet.Member `json:"lobby,omitempty"`
 	Resume string           `json:"resume"`
+	// Epoch and Key are the room key frames are sealed under now. The control
+	// conn is end to end encrypted between the two visors, which keeps the key private.
+	Epoch uint8  `json:"epoch"`
+	Key   []byte `json:"key"`
+}
+
+// StateSet tells the host this participant's own state. A field left out
+// stays as it was, so a later field never resets muted.
+type StateSet struct {
+	Muted *bool `json:"muted,omitempty"`
+}
+
+// MediaHello opens a media conn. Token is the participant's current resume token.
+type MediaHello struct {
+	Room        skymeet.RoomID        `json:"room"`
+	Participant skymeet.ParticipantID `json:"participant"`
+	Token       string                `json:"token"`
+}
+
+// MediaReady accepts a media conn. Frames follow in both directions.
+type MediaReady struct{}
+
+// Key starts a new epoch. Frames sealed under the old one still open for a moment.
+type Key struct {
+	Epoch uint8  `json:"epoch"`
+	Key   []byte `json:"key"`
 }
 
 // Waiting says the participant is in the lobby until a moderator answers.
@@ -161,6 +191,10 @@ func (ParticipantDeny) MessageKind() Kind   { return KindParticipantDeny }
 func (ParticipantRemove) MessageKind() Kind { return KindParticipantRemove }
 func (RoomEnd) MessageKind() Kind           { return KindRoomEnd }
 func (Ping) MessageKind() Kind              { return KindPing }
+func (StateSet) MessageKind() Kind          { return KindStateSet }
+func (MediaHello) MessageKind() Kind        { return KindMediaHello }
+func (MediaReady) MessageKind() Kind        { return KindMediaReady }
+func (Key) MessageKind() Kind               { return KindKey }
 func (Challenge) MessageKind() Kind         { return KindChallenge }
 func (Welcome) MessageKind() Kind           { return KindWelcome }
 func (Waiting) MessageKind() Kind           { return KindWaiting }

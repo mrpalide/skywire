@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0magnet/bottle/vnet"
 	"github.com/0magnet/calvin"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -29,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymeet/host"
+	"github.com/skycoin/skywire/pkg/skymeet/member"
 )
 
 // Name is the app's name in the launcher.
@@ -116,20 +118,26 @@ func run(ctx context.Context, o options) error {
 	rooms := host.RoomsNew(host.Config{Self: self, Trusted: book.has, Log: log, EmptyClose: emptyClose})
 	defer rooms.Close()
 
-	listening := 0
-	for _, n := range []appnet.Type{appnet.TypeDmsg, appnet.TypeSkynet} {
-		lis, err := appCl.Listen(n, routing.Port(skyenv.SkymeetControlPort))
-		if err != nil {
-			log.WithError(err).Warnf("SkyMeet: cannot take port %d over %s", skyenv.SkymeetControlPort, n)
-			continue
+	for _, port := range []uint16{skyenv.SkymeetControlPort, skyenv.SkymeetMediaPort} {
+		serve := rooms.Serve
+		if port == skyenv.SkymeetMediaPort {
+			serve = rooms.MediaServe
 		}
-		listening++
-		go acceptLoop(ctx, lis, rooms, log)
-	}
-	if listening == 0 {
-		err := fmt.Errorf("cannot take port %d over dmsg or skynet", skyenv.SkymeetControlPort)
-		appCl.SetErrorOrLog(err)
-		return err
+		listening := 0
+		for _, n := range []appnet.Type{appnet.TypeDmsg, appnet.TypeSkynet} {
+			lis, err := appCl.Listen(n, routing.Port(port))
+			if err != nil {
+				log.WithError(err).Warnf("SkyMeet: cannot take port %d over %s", port, n)
+				continue
+			}
+			listening++
+			go acceptLoop(ctx, lis, serve, log)
+		}
+		if listening == 0 {
+			err := fmt.Errorf("cannot take port %d over dmsg or skynet", port)
+			appCl.SetErrorOrLog(err)
+			return err
+		}
 	}
 
 	svc := serviceNew(ctx, self, rooms, appDialer(ctx, appCl, self, rooms), log)
@@ -138,13 +146,13 @@ func run(ctx context.Context, o options) error {
 	launcher.RegisterHTTPHandler(Name, h)
 	defer launcher.ClearHTTPHandler(Name, h)
 	if o.addr != "" {
-		l, err := net.Listen("tcp", o.addr)
+		l, err := vnet.Listen("tcp", o.addr)
 		if err != nil {
 			err = fmt.Errorf("local API on %s: %w", o.addr, err)
 			appCl.SetErrorOrLog(err)
 			return err
 		}
-		srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		srv := &http.Server{Handler: localHostsOnly(h, o.addr), ReadHeaderTimeout: 10 * time.Second}
 		go srv.Serve(l)   //nolint:errcheck // ends with Close
 		defer srv.Close() //nolint:errcheck
 	}
@@ -155,7 +163,7 @@ func run(ctx context.Context, o options) error {
 	return nil
 }
 
-func acceptLoop(ctx context.Context, lis net.Listener, rooms *host.Rooms, log logging.FieldLogger) {
+func acceptLoop(ctx context.Context, lis net.Listener, serve func(context.Context, net.Conn, cipher.PubKey), log logging.FieldLogger) {
 	go func() {
 		<-ctx.Done()
 		_ = lis.Close() //nolint:errcheck
@@ -173,22 +181,26 @@ func acceptLoop(ctx context.Context, lis net.Listener, rooms *host.Rooms, log lo
 			_ = conn.Close() //nolint:errcheck
 			continue
 		}
-		go rooms.Serve(ctx, conn, addr.PubKey)
+		go serve(ctx, conn, addr.PubKey)
 	}
 }
 
 // appDialer reaches a host's control port: this visor's own rooms through a
 // pipe, others over skynet first and dmsg after.
-func appDialer(appCtx context.Context, cl *app.Client, self cipher.PubKey, rooms *host.Rooms) func(context.Context, cipher.PubKey) (net.Conn, error) {
-	return func(ctx context.Context, h cipher.PubKey) (net.Conn, error) {
+func appDialer(appCtx context.Context, cl *app.Client, self cipher.PubKey, rooms *host.Rooms) member.Dialer {
+	return func(ctx context.Context, h cipher.PubKey, port uint16) (net.Conn, error) {
 		if h == self {
 			a, b := net.Pipe()
-			go rooms.Serve(appCtx, b, self)
+			if port == skyenv.SkymeetMediaPort {
+				go rooms.MediaServe(appCtx, b, self)
+			} else {
+				go rooms.Serve(appCtx, b, self)
+			}
 			return a, nil
 		}
 		start := time.Now()
 		sctx, cancel := context.WithTimeout(ctx, skynetDialBudget)
-		conn, err := dialWithin(sctx, cl, appnet.TypeSkynet, h)
+		conn, err := dialWithin(sctx, cl, appnet.TypeSkynet, h, port)
 		cancel()
 		if err == nil {
 			cl.Log().WithField("host", h).WithField("ms", time.Since(start).Milliseconds()).Info("SkyMeet: reached the host over skynet")
@@ -197,7 +209,7 @@ func appDialer(appCtx context.Context, cl *app.Client, self cipher.PubKey, rooms
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		conn, derr := dialWithin(ctx, cl, appnet.TypeDmsg, h)
+		conn, derr := dialWithin(ctx, cl, appnet.TypeDmsg, h, port)
 		if derr != nil {
 			return nil, fmt.Errorf("cannot reach the host over skynet (%v) or dmsg (%w)", err, derr)
 		}
@@ -206,14 +218,14 @@ func appDialer(appCtx context.Context, cl *app.Client, self cipher.PubKey, rooms
 	}
 }
 
-func dialWithin(ctx context.Context, cl *app.Client, n appnet.Type, h cipher.PubKey) (net.Conn, error) {
+func dialWithin(ctx context.Context, cl *app.Client, n appnet.Type, h cipher.PubKey, port uint16) (net.Conn, error) {
 	type result struct {
 		c   net.Conn
 		err error
 	}
 	ch := make(chan result, 1)
 	go func() {
-		c, err := cl.Dial(appnet.Addr{Net: n, PubKey: h, Port: routing.Port(skyenv.SkymeetControlPort)})
+		c, err := cl.Dial(appnet.Addr{Net: n, PubKey: h, Port: routing.Port(port)})
 		ch <- result{c, err}
 	}()
 	select {

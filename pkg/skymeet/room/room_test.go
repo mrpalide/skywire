@@ -50,7 +50,7 @@ func TestHostAlwaysEnters(t *testing.T) {
 		if v, _ := r.Decide(host, false); v != VerdictEnter {
 			t.Fatalf("%s locked: the host got %v", a, v)
 		}
-		if p := r.Enter(host, "Host", false); p.Role != skymeet.RoleHost {
+		if p, _ := r.Enter(host, "Host", false); p.Role != skymeet.RoleHost {
 			t.Fatalf("the host entered as %s", p.Role)
 		}
 	}
@@ -68,7 +68,7 @@ func TestRemovedMustAskAgainAndBannedIsRefused(t *testing.T) {
 	for _, ban := range []bool{false, true} {
 		r, _ := newRoom(skymeet.AccessOpen)
 		who := pk()
-		p := r.Enter(who, "Bob", false)
+		p, _ := r.Enter(who, "Bob", false)
 		if _, err := r.Remove(p.ID, ban); err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +81,7 @@ func TestRemovedMustAskAgainAndBannedIsRefused(t *testing.T) {
 		}
 		if !ban {
 			q, _ := r.Wait(who, "Bob", false)
-			if _, err := r.Admit(q.ID); err != nil {
+			if _, _, err := r.Admit(q.ID); err != nil {
 				t.Fatal(err)
 			}
 			if r.MemberByPK(who) == nil {
@@ -96,7 +96,7 @@ func TestRemovedMustAskAgainAndBannedIsRefused(t *testing.T) {
 
 func TestHostCannotBeRemoved(t *testing.T) {
 	r, host := newRoom(skymeet.AccessOpen)
-	p := r.Enter(host, "Host", false)
+	p, _ := r.Enter(host, "Host", false)
 	if _, err := r.Remove(p.ID, true); err != ErrHost {
 		t.Fatalf("removing the host: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestHostCannotBeRemoved(t *testing.T) {
 func TestPresentKeyIsRefusedAwayKeyMayReturn(t *testing.T) {
 	r, _ := newRoom(skymeet.AccessOpen)
 	who := pk()
-	p := r.Enter(who, "Ann", false)
+	p, _ := r.Enter(who, "Ann", false)
 	if v, reason := r.Decide(who, false); v != VerdictRefuse || reason != ReasonPresent {
 		t.Fatalf("second entry while present: %v %q", v, reason)
 	}
@@ -118,7 +118,7 @@ func TestPresentKeyIsRefusedAwayKeyMayReturn(t *testing.T) {
 func TestResume(t *testing.T) {
 	r, _ := newRoom(skymeet.AccessOpen)
 	who := pk()
-	p := r.Enter(who, "Ann", false)
+	p, _ := r.Enter(who, "Ann", false)
 	old := p.Resume
 	r.SetAway(p.ID, time.Now())
 	if r.Resume(who, "wrong") != nil || r.Resume(pk(), old) != nil || r.Resume(who, "") != nil {
@@ -161,7 +161,7 @@ func TestLobbyOrderCapAndDeny(t *testing.T) {
 	if len(r.Lobby()) != LobbyMax-1 {
 		t.Fatalf("lobby has %d after a deny", len(r.Lobby()))
 	}
-	if _, err := r.Admit(first.ID); err != ErrNotFound {
+	if _, _, err := r.Admit(first.ID); err != ErrNotFound {
 		t.Fatalf("admitting a denied participant: %v", err)
 	}
 }
@@ -180,5 +180,26 @@ func TestMembersInJoinOrder(t *testing.T) {
 	}
 	if r.Present() != 6 {
 		t.Fatalf("present %d", r.Present())
+	}
+}
+
+func TestFreshPlaceReturnsTheFormerOne(t *testing.T) {
+	r, _ := newRoom(skymeet.AccessTrusted)
+	who := pk()
+	old, _ := r.Enter(who, "Ann", false)
+	r.SetAway(old.ID, time.Now())
+	if _, former := r.Enter(who, "Ann", false); former == nil || former.ID != old.ID {
+		t.Fatalf("Enter gave up %v, want the away place %d", former, old.ID)
+	}
+
+	again := r.MemberByPK(who)
+	r.SetAway(again.ID, time.Now())
+	waiting, _ := r.Wait(who, "Ann", false)
+	p, former, err := r.Admit(waiting.ID)
+	if err != nil || former == nil || former.ID != again.ID || p.ID == again.ID {
+		t.Fatalf("Admit: %v, former %v, want the away place %d", err, former, again.ID)
+	}
+	if len(r.Members()) != 1 {
+		t.Fatalf("%d members, want one Ann", len(r.Members()))
 	}
 }

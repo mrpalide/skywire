@@ -53,6 +53,7 @@ type Participant struct {
 	Name      string
 	Role      skymeet.Role
 	Companion bool
+	Muted     bool
 	// Resume is the token that lets this participant take its place back.
 	Resume    string
 	Away      bool
@@ -61,7 +62,7 @@ type Participant struct {
 
 // Member is the participant as others see it.
 func (p *Participant) Member() skymeet.Member {
-	return skymeet.Member{Participant: p.ID, PublicKey: p.PK, Name: p.Name, Role: p.Role, Companion: p.Companion, Away: p.Away}
+	return skymeet.Member{Participant: p.ID, PublicKey: p.PK, Name: p.Name, Role: p.Role, Companion: p.Companion, Muted: p.Muted, Away: p.Away}
 }
 
 // Room is one meeting.
@@ -149,18 +150,18 @@ func (r *Room) newParticipant(pk cipher.PubKey, name string, companion bool) *Pa
 }
 
 // Enter adds pk to the room. Call it after Decide said VerdictEnter. A place
-// pk left behind while away is given up.
-func (r *Room) Enter(pk cipher.PubKey, name string, companion bool) *Participant {
-	if old := r.MemberByPK(pk); old != nil {
-		delete(r.members, old.ID)
+// pk left behind while away is given up and returned as former.
+func (r *Room) Enter(pk cipher.PubKey, name string, companion bool) (p, former *Participant) {
+	if former = r.MemberByPK(pk); former != nil {
+		delete(r.members, former.ID)
 	}
-	p := r.newParticipant(pk, name, companion)
+	p = r.newParticipant(pk, name, companion)
 	if pk == r.Settings.Host {
 		p.Role = skymeet.RoleHost
 	}
 	p.Resume = token()
 	r.members[p.ID] = p
-	return p
+	return p, former
 }
 
 // Wait puts pk in the lobby, or returns its place there, and its position from 1.
@@ -201,19 +202,19 @@ func (r *Room) takeFromLobby(id skymeet.ParticipantID) *Participant {
 	return nil
 }
 
-// Admit moves someone from the lobby into the room.
-func (r *Room) Admit(id skymeet.ParticipantID) (*Participant, error) {
-	p := r.takeFromLobby(id)
-	if p == nil {
-		return nil, ErrNotFound
+// Admit moves someone from the lobby into the room. A place the same key
+// left behind while away is given up and returned as former.
+func (r *Room) Admit(id skymeet.ParticipantID) (p, former *Participant, err error) {
+	if p = r.takeFromLobby(id); p == nil {
+		return nil, nil, ErrNotFound
 	}
 	delete(r.removed, p.PK)
-	if old := r.MemberByPK(p.PK); old != nil {
-		delete(r.members, old.ID)
+	if former = r.MemberByPK(p.PK); former != nil {
+		delete(r.members, former.ID)
 	}
 	p.Resume = token()
 	r.members[p.ID] = p
-	return p, nil
+	return p, former, nil
 }
 
 // Deny turns someone in the lobby away.

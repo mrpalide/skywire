@@ -62,6 +62,7 @@ type Member struct {
 	Name        string        `json:"name"`
 	Role        Role          `json:"role"`
 	Companion   bool          `json:"companion,omitempty"`
+	Muted       bool          `json:"muted,omitempty"`
 	// Away is set while the host keeps the place of someone whose conn broke.
 	Away bool `json:"away,omitempty"`
 }

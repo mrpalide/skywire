@@ -15,6 +15,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymeet"
 	"github.com/skycoin/skywire/pkg/skymeet/host"
 	"github.com/skycoin/skywire/pkg/skymeet/member"
@@ -42,13 +43,17 @@ func visors(t *testing.T, n int) []*visor {
 	}
 	for _, v := range all {
 		v := v
-		dial := func(_ context.Context, h cipher.PubKey) (net.Conn, error) {
+		dial := func(_ context.Context, h cipher.PubKey, port uint16) (net.Conn, error) {
 			target := byPK[h]
 			if target == nil {
 				return nil, errors.New("unreachable")
 			}
 			a, b := net.Pipe()
-			go target.rooms.Serve(ctx, b, v.pk)
+			if port == skyenv.SkymeetMediaPort {
+				go target.rooms.MediaServe(ctx, b, v.pk)
+			} else {
+				go target.rooms.Serve(ctx, b, v.pk)
+			}
 			return a, nil
 		}
 		v.svc = serviceNew(ctx, v.pk, v.rooms, dial, log)
@@ -64,7 +69,7 @@ func call(t *testing.T, v *visor, method, path, body string, out any) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body != "" {
+	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := http.DefaultClient.Do(req)
@@ -184,6 +189,34 @@ func TestAPIBadInput(t *testing.T) {
 	}
 }
 
+// A page on another site can send a form or plain text POST without asking
+// first. The API must refuse it.
+func TestAPIRefusesPostsThatAreNotJSON(t *testing.T) {
+	v := visors(t, 1)[0]
+	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"} {
+		req, err := http.NewRequest(http.MethodPost, v.srv.URL+"/meet/rooms", strings.NewReader(`{"access":"open"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close() //nolint:errcheck,gosec
+		if res.StatusCode != http.StatusUnsupportedMediaType {
+			t.Fatalf("a POST with content type %q got %d", ct, res.StatusCode)
+		}
+	}
+	var st stateReply
+	call(t, v, "GET", "/meet/state", "", &st)
+	if st.Meeting != nil {
+		t.Fatal("a refused POST started a meeting")
+	}
+}
+
 func TestAPIEventsStream(t *testing.T) {
 	v := visors(t, 1)[0]
 	res, err := http.Get(v.srv.URL + "/meet/events")
@@ -231,3 +264,43 @@ func TestAPIEventsStream(t *testing.T) {
 }
 
 func itoa(id skymeet.ParticipantID) string { return strconv.FormatUint(uint64(id), 10) }
+
+func TestUIIsServed(t *testing.T) {
+	v := visors(t, 1)[0]
+	for path, want := range map[string]string{"/": "text/html", "/js/app.js": "javascript", "/js/media/worklets.js": "javascript", "/style.css": "text/css"} {
+		res, err := http.Get(v.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close() //nolint:errcheck,gosec
+		if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Type"), want) {
+			t.Fatalf("%s: %d %s", path, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+	}
+	if res, err := http.Get(v.srv.URL + "/meet/state"); err != nil || res.StatusCode != 200 {
+		t.Fatalf("the API is shadowed by the UI: %v", err)
+	}
+}
+
+func TestLocalAddressRefusesOtherHostNames(t *testing.T) {
+	h := localHostsOnly(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), "127.0.0.1:8020")
+	for host, want := range map[string]int{
+		"127.0.0.1:8020":         http.StatusNoContent,
+		"localhost:8020":         http.StatusNoContent,
+		"[::1]:8020":             http.StatusNoContent,
+		"vnet:8020":              http.StatusNoContent,
+		"8020.vnet":              http.StatusNoContent,
+		"evil.vnet:8020":         http.StatusMisdirectedRequest,
+		"evil.example:8020":      http.StatusMisdirectedRequest,
+		"127.0.0.1.evil.example": http.StatusMisdirectedRequest,
+		"192.168.1.5:8020":       http.StatusMisdirectedRequest,
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/meet/state", nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("Host %s: %d, want %d", host, w.Code, want)
+		}
+	}
+}

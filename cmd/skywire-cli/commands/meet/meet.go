@@ -59,7 +59,7 @@ Examples:
 	c.AddCommand(newCmd(), joinCmd(), leaveCmd(), lsCmd(), rosterCmd(), linkCmd(),
 		moderateCmd("admit", "Let someone in from the waiting list"),
 		moderateCmd("deny", "Turn someone on the waiting list away"),
-		removeCmd(), endCmd())
+		removeCmd(), endCmd(), botCmd(), muteCmd(), statsCmd())
 	return c
 }
 
@@ -265,6 +265,65 @@ for the host. With --ban they are refused from then on.`,
 	return c
 }
 
+func muteCmd() *cobra.Command {
+	var off bool
+	c := &cobra.Command{
+		Use:   "mute",
+		Short: "Mute this visor's microphone in the meeting, or unmute with --off",
+		Args:  cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) {
+			var st stateReply
+			meetCall(cmd, http.MethodPost, "/meet/self", map[string]bool{"muted": !off}, &st)
+			internal.PrintOutput(cmd.Flags(), st, renderState(st))
+		},
+	}
+	c.Flags().BoolVar(&off, "off", false, "unmute")
+	return c
+}
+
+// statsReply is GET /meet/stats.
+type statsReply struct {
+	Hosted []struct {
+		Room        string `json:"room"`
+		Forwarded   uint64 `json:"forwarded"`
+		NotSpeaking uint64 `json:"not_speaking"`
+		WrongSender uint64 `json:"wrong_sender"`
+	} `json:"hosted"`
+	Session *struct {
+		Media         bool   `json:"media"`
+		FramesDropped uint64 `json:"frames_dropped"`
+	} `json:"session,omitempty"`
+}
+
+func statsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "stats",
+		Short: "What this visor's SkyMeet forwarded as host and received as member",
+		Args:  cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) {
+			var st statsReply
+			meetCall(cmd, http.MethodGet, "/meet/stats", nil, &st)
+			var b strings.Builder
+			w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+			if st.Session != nil {
+				conn := "down"
+				if st.Session.Media {
+					conn = "up"
+				}
+				line(w, "Media conn\t%s\n", conn)
+				line(w, "Frames that did not open\t%d\n", st.Session.FramesDropped)
+			} else {
+				line(w, "Not in a meeting\n")
+			}
+			for _, h := range st.Hosted {
+				line(w, "Hosting %s\tforwarded %d, held back as not among the loudest %d, wrong sender %d\n", h.Room, h.Forwarded, h.NotSpeaking, h.WrongSender)
+			}
+			_ = w.Flush() //nolint:errcheck
+			internal.PrintOutput(cmd.Flags(), st, b.String())
+		},
+	}
+}
+
 func endCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "end [room]",
@@ -333,7 +392,14 @@ func renderState(st stateReply) string {
 	}
 	_ = w.Flush() //nolint:errcheck
 	if m.State == member.StateJoined || m.State == member.StateReconnecting {
-		b.WriteString(renderPeople(m.Roster, m.Lobby))
+		// This visor's own entry follows the session, which is ahead of the host's echo.
+		roster := append([]skymeet.Member(nil), m.Roster...)
+		for i := range roster {
+			if roster[i].Participant == m.Me {
+				roster[i].Muted = m.Muted
+			}
+		}
+		b.WriteString(renderPeople(roster, m.Lobby))
 	}
 	return b.String()
 }
@@ -346,6 +412,9 @@ func renderPeople(roster, lobby []skymeet.Member) string {
 		note := string(m.Role)
 		if m.Role == skymeet.RoleParticipant {
 			note = ""
+		}
+		if m.Muted {
+			note = strings.TrimSpace(note + " muted")
 		}
 		if m.Away {
 			note = strings.TrimSpace(note + " away")

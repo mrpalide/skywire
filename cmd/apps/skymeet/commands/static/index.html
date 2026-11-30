@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyMeet</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+
+<section id="home" class="screen" aria-labelledby="home-title">
+  <div class="home">
+    <h1 id="home-title" data-i18n="app.name">SkyMeet</h1>
+    <p class="tagline" data-i18n="home.tagline"></p>
+    <div><button id="new" class="btn btn-primary" data-i18n="home.new"></button></div>
+    <form id="joinform" class="row">
+      <input id="link" class="input" autocomplete="off" spellcheck="false" data-i18n-placeholder="home.link" data-no-i18n>
+      <button class="btn btn-quiet" data-i18n="home.join"></button>
+    </form>
+    <p id="home-error" class="error hidden" role="alert"></p>
+  </div>
+</section>
+
+<section id="prejoin" class="screen" aria-labelledby="pre-title">
+  <div class="prejoin">
+    <div class="preview">
+      <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+      <div id="pre-avatar" class="avatar" data-no-i18n>?</div>
+      <div class="controls"><button id="pre-mic" class="ctl" data-i18n-title="room.mic"></button></div>
+    </div>
+    <div class="join-side">
+      <h2 id="pre-title"></h2>
+      <label class="field"><span data-i18n="pre.name"></span><input id="name" class="input" maxlength="64" autocomplete="nickname" data-no-i18n></label>
+      <label class="field"><span data-i18n="pre.mic"></span><select id="mic-select" class="input"></select></label>
+      <label class="field" id="speaker-field"><span data-i18n="pre.speaker"></span><select id="speaker-select" class="input"></select></label>
+      <p id="pre-note" class="note" data-i18n="pre.audioOnly"></p>
+      <p id="pre-error" class="error hidden" role="alert"></p>
+      <div><button id="go" class="btn btn-primary"></button> <button id="pre-back" class="btn btn-quiet" data-i18n="pre.back"></button></div>
+    </div>
+  </div>
+</section>
+
+<section id="waiting" class="screen" aria-live="polite">
+  <div class="center">
+    <div class="spinner" aria-hidden="true"></div>
+    <h2 id="wait-title"></h2>
+    <p id="wait-body" class="note"></p>
+    <button id="wait-cancel" class="btn btn-quiet" data-i18n="wait.cancel"></button>
+  </div>
+</section>
+
+<section id="meeting" class="screen" aria-label="Meeting">
+  <div class="topstrip">
+    <span id="room-title" class="title" data-no-i18n></span>
+    <span id="clock"></span>
+    <span class="lock" id="lock"></span>
+  </div>
+  <div id="banner" class="banner hidden"></div>
+  <div class="body">
+    <div id="stage" class="stage" aria-live="off"></div>
+    <aside id="panel" class="panel hidden" aria-label="People">
+      <header><h3 data-i18n="room.people"></h3><button id="panel-close" class="textbtn" data-i18n-title="pre.back"></button></header>
+      <div id="people" class="list"></div>
+    </aside>
+  </div>
+  <div class="reserved" aria-hidden="true"></div>
+  <div class="bar">
+    <div class="left"><span id="bar-clock"></span><button id="copy" class="textbtn"></button></div>
+    <div class="mid">
+      <button id="mic" class="ctl" data-i18n-title="room.mic"></button>
+      <button id="leave" class="leave" data-i18n-title="room.leave"></button>
+    </div>
+    <div class="right"><button id="people-btn" class="ctl" data-i18n-title="room.people"></button></div>
+  </div>
+</section>
+
+<section id="after" class="screen" aria-live="polite">
+  <div class="center">
+    <h2 id="after-title"></h2>
+    <div><button id="rejoin" class="btn btn-primary" data-i18n="after.rejoin"></button> <button id="after-home" class="btn btn-quiet" data-i18n="after.home"></button></div>
+  </div>
+</section>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="announce" class="hidden" aria-live="polite"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
