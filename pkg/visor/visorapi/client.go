@@ -177,6 +177,8 @@ func (rc *rpcClient) Call(method string, args, reply any) error {
 		timeout = 2 * time.Minute
 	case "MailSend":
 		timeout = skymail.SendTimeout
+	case "MeetControl":
+		timeout = MeetControlTimeout
 	}
 
 	if timeout != 0 {
@@ -2630,6 +2632,13 @@ func (rc *rpcClient) MailStatus() (*MailStatus, error) {
 	var out MailStatus
 	err := rc.Call("MailStatus", &struct{}{}, &out)
 	return &out, err
+}
+
+// MeetControl calls MeetControl.
+func (rc *rpcClient) MeetControl(req MeetRequest) (*MeetReply, error) {
+	out := new(MeetReply)
+	err := rc.Call("MeetControl", &req, out)
+	return out, err
 }
 
 // MailList calls MailList.

@@ -1918,6 +1918,9 @@ func (mc *mockRPCClient) Close() error {
 // MailStatus implements API.
 func (mc *mockRPCClient) MailStatus() (*MailStatus, error) { return &MailStatus{}, nil }
 
+// MeetControl implements API.
+func (mc *mockRPCClient) MeetControl(MeetRequest) (*MeetReply, error) { return &MeetReply{}, nil }
+
 // MailList implements API.
 func (mc *mockRPCClient) MailList(string) ([]skymail.Summary, error) { return nil, nil }
 

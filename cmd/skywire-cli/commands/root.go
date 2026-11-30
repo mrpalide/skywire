@@ -23,6 +23,7 @@ import (
 	clilog "github.com/skycoin/skywire/cmd/skywire-cli/commands/log"
 	climail "github.com/skycoin/skywire/cmd/skywire-cli/commands/mail"
 	climdisc "github.com/skycoin/skywire/cmd/skywire-cli/commands/mdisc"
+	climeet "github.com/skycoin/skywire/cmd/skywire-cli/commands/meet"
 	cliskysocksc "github.com/skycoin/skywire/cmd/skywire-cli/commands/proxy"
 	clipty "github.com/skycoin/skywire/cmd/skywire-cli/commands/pty"
 	clipv "github.com/skycoin/skywire/cmd/skywire-cli/commands/pv"
@@ -93,6 +94,7 @@ func init() {
 	clivpn.RootCmd.GroupID = groupApps
 	cliskysocksc.RootCmd.GroupID = groupApps
 	cliskychat.RootCmd.GroupID = groupApps
+	climeet.RootCmd.GroupID = groupApps
 	cliskynet.RootCmd.GroupID = groupApps
 	clipty.RootCmd.GroupID = groupApps
 
@@ -148,6 +150,7 @@ func init() {
 		cliskysocksc.RootCmd,
 		cliresolver.RootCmd,
 		climail.RootCmd,
+		climeet.RootCmd,
 		clicontacts.RootCmd,
 		cliasync.RootCmd,
 		cliserve.RootCmd,

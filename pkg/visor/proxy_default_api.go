@@ -1398,6 +1398,10 @@ func (proxyDefaultAPI) MailStatus() (*visorapi.MailStatus, error) {
 	return nil, ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) MeetControl(_ visorapi.MeetRequest) (*visorapi.MeetReply, error) {
+	return nil, ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) MailList(_ string) ([]skymail.Summary, error) {
 	return nil, ErrProxyNotSupported
 }

@@ -328,6 +328,9 @@ type Apps interface {
 	DeleteApp(appName string) error
 	RegisterApp(procConf appcommon.ProcConfig) (appcommon.ProcKey, error)
 	DeregisterApp(procKey appcommon.ProcKey) error
+	// MeetControl passes one call to the SkyMeet app's local API and
+	// returns its answer. The app must be running.
+	MeetControl(req MeetRequest) (*MeetReply, error)
 	StopApp(appName string) error
 	KillApp(appName string) error
 	SetAppDetailedStatus(appName, state string) error
