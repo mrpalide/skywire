@@ -53,6 +53,8 @@ func TestVisorPortsAreUnique(t *testing.T) {
 		"SkychatVoiceSignalPort":          SkychatVoiceSignalPort,
 		"SkychatVoiceMediaPort":           SkychatVoiceMediaPort,
 		"SkychatFilePort":                 SkychatFilePort,
+		"SkymeetControlPort":              SkymeetControlPort,
+		"SkymeetMediaPort":                SkymeetMediaPort,
 		"DmsgDHTPort":                     DmsgDHTPort,
 		"DmsgAwaitSetupPort":              DmsgAwaitSetupPort,
 		"TransportPort":                   TransportPort,

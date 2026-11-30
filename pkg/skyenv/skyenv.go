@@ -299,6 +299,19 @@ const (
 	// chat message conn. Peers already paired 1:1 or sharing a group auto-accept.
 	SkychatFilePort uint16 = 64
 
+	// SkymeetName is the name of the meeting app.
+	SkymeetName = "skymeet"
+
+	// SkymeetControlPort is where a meeting host accepts control conns, over dmsg
+	// and skynet both. Joining, the lobby, the roster and moderation ride it.
+	SkymeetControlPort uint16 = 86
+
+	// SkymeetMediaPort is where a meeting host accepts media conns.
+	SkymeetMediaPort uint16 = 87
+
+	// SkymeetAddr is where the meeting app serves its local API and, later, its UI.
+	SkymeetAddr = "127.0.0.1:8020"
+
 	// DmsgDHTPort Listening port for the Kademlia DHT protocol.
 	DmsgDHTPort uint16 = 100
 
@@ -667,6 +680,8 @@ func AppDisplayName(app string) string {
 		return "SkyDNS"
 	case SkydexClientName:
 		return "SkyDEX"
+	case SkymeetName:
+		return "SkyMeet"
 	case "":
 		return "Skywire"
 	}
