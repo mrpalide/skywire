@@ -17,6 +17,7 @@ import (
 	xm "github.com/skycoin/skywire/cmd/apps/skydex-market/commands"
 	sdns "github.com/skycoin/skywire/cmd/apps/skydns/commands"
 	sm "github.com/skycoin/skywire/cmd/apps/skymail/commands"
+	skm "github.com/skycoin/skywire/cmd/apps/skymeet/commands"
 	snc "github.com/skycoin/skywire/cmd/apps/skynet-client/commands"
 	sn "github.com/skycoin/skywire/cmd/apps/skynet/commands"
 	ssc "github.com/skycoin/skywire/cmd/apps/skysocks-client/commands"
@@ -52,6 +53,7 @@ func init() {
 		ss.RootCmd,
 		sc.RootCmd,
 		sm.RootCmd,
+		skm.RootCmd,
 		sn.RootCmd,
 		snc.RootCmd,
 		xm.RootCmd,

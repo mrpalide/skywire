@@ -87,6 +87,7 @@ var appInfo = map[string]AppInfo{
 	"skydex-market":   {KindServer, "Decentralized exchange market backend.", false},
 	"skydex-client":   {KindClient, "Decentralized exchange trading UI.", true},
 	"skymail":         {KindService, "Mailbox that sends and receives mail over skywire.", false},
+	"skymeet":         {KindService, "Meetings hosted on this visor and joined by link.", false},
 	"dmsgweb":         {KindService, "SOCKS5 proxy that resolves .dmsg names.", false},
 	"skynetweb":       {KindService, "SOCKS5 proxy that resolves .skynet names.", false},
 }

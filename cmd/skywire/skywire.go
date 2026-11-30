@@ -6,6 +6,7 @@ skywire
 package main
 
 import (
+	skymeet "github.com/skycoin/skywire/cmd/apps/skymeet/commands"
 	"github.com/skycoin/skywire/cmd/skywire/commands"
 	"github.com/skycoin/skywire/pkg/flags"
 )
@@ -15,5 +16,6 @@ func init() {
 }
 
 func main() {
+	skymeet.AppRegister()
 	commands.Execute()
 }

@@ -84,10 +84,10 @@ func (v *Visor) ContactsExport() ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// appContactNames is the book as key hex to name for the app named appName,
-// or nil when that app may not read it or the book cannot be read.
+// appContactNames is the book as key hex to name, or nil when appName may not
+// read it. SkyMeet reads it to let contacts into a trusted room at once.
 func (v *Visor) appContactNames(appName string) map[string]string {
-	if appName != skyenv.SkychatName {
+	if appName != skyenv.SkychatName && appName != skyenv.SkymeetName {
 		return nil
 	}
 	list, err := v.ContactsList()

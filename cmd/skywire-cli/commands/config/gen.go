@@ -2398,6 +2398,14 @@ func configureApps(log *logging.Logger) {
 				// market listens (single source of truth).
 				Args: []string{"app", "skydex-client", "--addr", skyenv.SkydexClientAddr, "--market-port", strconv.Itoa(int(skyenv.SkydexMarketPort))},
 			},
+			{
+				// Meetings. Off by default; `skywire cli meet` asks for it to be started.
+				Name:      skyenv.SkymeetName,
+				Binary:    "skywire",
+				AutoStart: false,
+				Port:      routing.Port(skyenv.SkymeetControlPort),
+				Args:      []string{"app", skyenv.SkymeetName, "--addr", skyenv.SkymeetAddr},
+			},
 		}
 		// Skycoin daemon — full node, syncs the chain locally. May
 		// emit one entry (legacy single-instance) or N (one per
@@ -2498,6 +2506,13 @@ func configureApps(log *logging.Logger) {
 				// so the client always dials where the market listens.
 				Args: []string{"--addr", skyenv.SkydexClientAddr, "--market-port", strconv.Itoa(int(skyenv.SkydexMarketPort))},
 				Port: routing.Port(skyenv.SkydexClientPort),
+			},
+			{
+				// Meetings. Off by default; `skywire cli meet` asks for it to be started.
+				Name:      skyenv.SkymeetName,
+				AutoStart: false,
+				Args:      []string{"--addr", skyenv.SkymeetAddr},
+				Port:      routing.Port(skyenv.SkymeetControlPort),
 			},
 			{
 				// skycoin-web thin-client wallet as an INTERNAL app — Binary
