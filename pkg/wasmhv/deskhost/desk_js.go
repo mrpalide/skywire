@@ -172,6 +172,7 @@ func installDesk() {
 	registerPairingApps()
 	registerInstallApp()
 	registerMailApp()
+	registerMeetApp()
 	registerSettingsApp()
 	registerTourApp()
 	// The hypervisor UI is a browser TAB, not a window of its own — the desk
