@@ -10,6 +10,15 @@ export function gridFor(n) {
   return { cols: 3, rows: 3 };
 }
 
+// tileSize is the largest 16:9 tile that lets cols by rows tiles and their gaps
+// fit in a w by h stage, so a short window never makes one tile cover another.
+export function tileSize(cols, rows, w, h, gap = 8) {
+  const byWidth = (w - gap * (cols - 1)) / cols;
+  const byHeight = ((h - gap * (rows - 1)) / rows) * 16 / 9;
+  const width = Math.max(0, Math.floor(Math.min(byWidth, byHeight)));
+  return { w: width, h: Math.floor(width * 9 / 16) };
+}
+
 // pageOf returns the tiles on page p (from 0) and how many pages there are.
 export function pageOf(tiles, p) {
   const pages = Math.max(1, Math.ceil(tiles.length / PAGE_MAX));

@@ -3,7 +3,7 @@
 import { api, events } from './api.js';
 import { t, i18nApply } from './i18n.js';
 import { icons, initials } from './icons.js';
-import { gridFor, pageOf, SpeakerLights } from './layout.js';
+import { gridFor, pageOf, SpeakerLights, tileSize } from './layout.js';
 import { bridgeOpen } from './media/bridge.js';
 import { AudioEngine, audioSupported, micMeter } from './media/audio.js';
 import { messageRead, pingMessage, publishMessage, MSG, KIND } from './media/wire.js';
@@ -17,6 +17,7 @@ const S = {
   micId: '', speakerId: '',
   engine: null, bridge: null, mediaBusy: false,
   lights: new SpeakerLights(),
+  grid: null,
   panel: false, page: 0, since: 0,
   meterStop: null,
   pings: [], pingTimer: 0,
@@ -307,9 +308,9 @@ function renderMeeting() {
   $('room-title').textContent = m.room.title || '';
   const all = m.roster || [];
   const { tiles, pages } = pageOf(all, S.page);
-  const g = gridFor(tiles.length);
+  S.grid = gridFor(tiles.length);
+  stageFit();
   const stage = $('stage');
-  stage.style.gridTemplateColumns = 'repeat(' + g.cols + ', minmax(0, 1fr))';
   const keep = new Set();
   for (const p of tiles) {
     const key = 'tile-' + p.participant;
@@ -355,6 +356,20 @@ function renderMeeting() {
   }
   if (S.panel) renderPeople();
 }
+
+// stageFit sizes the tiles so the whole grid fits the stage, however short or
+// wide the window is.
+function stageFit() {
+  const stage = $('stage'), g = S.grid;
+  if (!g) return;
+  const cs = getComputedStyle(stage);
+  const w = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const h = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const tile = tileSize(g.cols, g.rows, w, h, parseFloat(cs.rowGap) || 8);
+  stage.style.gridTemplateColumns = 'repeat(' + g.cols + ', ' + tile.w + 'px)';
+  stage.style.gridAutoRows = tile.h + 'px';
+}
+new ResizeObserver(stageFit).observe($('stage'));
 
 function renderPeople() {
   const m = meeting();

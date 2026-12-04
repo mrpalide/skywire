@@ -88,8 +88,8 @@ body[data-screen="meeting"] #meeting, body[data-screen="after"] #after { display
 .topstrip .lock { display: inline-flex; align-items: center; gap: 6px; }
 .topstrip .lock svg { width: 16px; height: 16px; }
 .body { flex: 1; display: flex; min-height: 0; }
-.stage { flex: 1; display: grid; gap: 8px; padding: 8px 20px; min-width: 0; align-content: center; }
-.tile { position: relative; border-radius: 12px; background: var(--tile); display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; min-height: 0; overflow: hidden; outline: 2px solid transparent; outline-offset: -2px; transition: outline-color 120ms ease-out; }
+.stage { flex: 1; display: grid; gap: 8px; padding: 8px 20px; min-width: 0; min-height: 0; overflow: hidden; justify-content: center; align-content: center; }
+.tile { position: relative; border-radius: 12px; background: var(--tile); display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; outline: 2px solid transparent; outline-offset: -2px; transition: outline-color 120ms ease-out; }
 .tile.speaking { outline-color: var(--speak); }
 .tile .chip { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 22px; background: rgba(0,0,0,.55); font-size: 13px; max-width: calc(100% - 20px); }
 .tile .chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
