@@ -143,8 +143,7 @@ func run(ctx context.Context, o options) error {
 	svc := serviceNew(ctx, self, rooms, appDialer(ctx, appCl, self, rooms), log)
 	defer svc.close()
 	h := svc.handler()
-	launcher.RegisterHTTPHandler(Name, h)
-	defer launcher.ClearHTTPHandler(Name, h)
+	defer handlerPublish(h)()
 	if o.addr != "" {
 		l, err := vnet.Listen("tcp", o.addr)
 		if err != nil {
@@ -161,6 +160,17 @@ func run(ctx context.Context, o options) error {
 	<-ctx.Done()
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStopped)
 	return nil
+}
+
+// mounted gives the handler an identity. svc.handler returns a func, which
+// ClearHTTPHandler's comparison panics on.
+type mounted struct{ http.Handler }
+
+// handlerPublish puts h in the launcher registry and returns what takes it out.
+func handlerPublish(h http.Handler) (withdraw func()) {
+	mine := &mounted{h}
+	launcher.RegisterHTTPHandler(Name, mine)
+	return func() { launcher.ClearHTTPHandler(Name, mine) }
 }
 
 func acceptLoop(ctx context.Context, lis net.Listener, serve func(context.Context, net.Conn, cipher.PubKey), log logging.FieldLogger) {

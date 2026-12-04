@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -302,5 +303,19 @@ func TestLocalAddressRefusesOtherHostNames(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("Host %s: %d, want %d", host, w.Code, want)
 		}
+	}
+}
+
+// Stopping the app takes its handler out of the launcher registry. That
+// comparison panicked on the bare func svc.handler returns.
+func TestHandlerLeavesTheLauncherRegistry(t *testing.T) {
+	v := visors(t, 1)[0]
+	withdraw := handlerPublish(v.svc.handler())
+	if launcher.GetHTTPHandler(Name) == nil {
+		t.Fatal("the handler was not published")
+	}
+	withdraw()
+	if launcher.GetHTTPHandler(Name) != nil {
+		t.Fatal("the handler is still published after the app stopped")
 	}
 }
